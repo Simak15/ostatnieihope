@@ -1,0 +1,7 @@
+hsk*.json – complete-hsk-vocabulary (drkameleon), MIT License. Polskie znaczenia HSK 1–2: Planer.
+jlpt*.json – open-anki-jlpt-decks (jamsinclair), MIT License; dane źródłowe Tanos.co.uk (CC BY). Polskie znaczenia N5: Planer.
+topik*.json – kengdic (Joe Speigle, garfieldnate), MPL 2.0 / LGPL; poziomy A/B/C wg listy NIKL. Polskie znaczenia poziomu A: Planer.
+cedict.json – CC-CEDICT (MDBG), CC BY-SA 4.0 – wybór ok. 23 tys. najczęstszych haseł.
+decomp.json – cjk-decomp (Gavin Grover), Apache 2.0; nazwy kluczy z pakietu „hanzi” (MIT).
+strokes.json – hanzi-writer-data (Chanind / Make Me a Hanzi), Arphic Public License; pozostałe znaki ładowane z CDN.
+kana/*.svg – KanjiVG (Ulrich Apel), CC BY-SA 3.0.
