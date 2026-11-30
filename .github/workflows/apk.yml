@@ -1,0 +1,784 @@
+name: Zbuduj APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: web
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Nazwa i identyfikator z aplikacji
+        env:
+          FIXED_APP_ID: ${{ vars.APP_ID }}
+        run: |
+          python3 - <<'PY' >> $GITHUB_ENV
+          import json, re, os
+          m = json.load(open('web/manifest.webmanifest', encoding='utf-8'))
+          name = (m.get('short_name') or m.get('name') or 'Aplikacja').replace('"', '')
+          bg = m.get('background_color') or m.get('theme_color') or '#000000'
+          if not re.fullmatch(r'#[0-9a-fA-F]{6}', bg): bg = '#000000'
+          def seg(x):
+              x = re.sub(r'[^a-z0-9]', '', x.lower()) or 'app'
+              return x if x[0].isalpha() else 'a' + x
+          owner, repo = os.environ['GITHUB_REPOSITORY'].split('/')
+          print('APP_NAME=' + name)
+          fixed = os.environ.get('FIXED_APP_ID','').strip()
+          print('APP_ID=' + (fixed if re.fullmatch(r'[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+', fixed) else 'io.github.' + seg(owner) + '.' + seg(repo)))
+          print('APP_BG=' + bg)
+          PY
+
+      - name: Przygotuj projekt Android
+        run: |
+          P=a/app/src/main
+          mkdir -p $P/java/io/github/notatniksyntez/apk $P/res/mipmap-xxxhdpi $P/res/xml $P/res/layout $P/res/drawable $P/assets/www
+          rsync -a --exclude .git --exclude .github web/ $P/assets/www/
+          cp web/icon-512.png $P/res/mipmap-xxxhdpi/ic_launcher.png
+
+          cat > $P/res/xml/paths.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths><cache-path name="cam" path="cam/" /></paths>
+          EOF
+
+          cat > $P/res/xml/dzis_widget.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="250dp" android:minHeight="110dp"
+              android:targetCellWidth="4" android:targetCellHeight="2"
+              android:updatePeriodMillis="1800000"
+              android:initialLayout="@layout/widget"
+              android:resizeMode="horizontal|vertical"
+              android:widgetCategory="home_screen"
+              android:description="@string/wdesc" />
+          EOF
+
+          mkdir -p $P/res/values
+          cat > $P/res/values/strings.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources><string name="wdesc">Plan dnia, Skupienie i pogoda</string></resources>
+          EOF
+
+          cat > $P/res/drawable/wbg.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <solid android:color="#F7FFFFFF" />
+            <corners android:radius="22dp" />
+          </shape>
+          EOF
+
+          cat > $P/res/layout/widget.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="vertical" android:padding="14dp" android:background="@drawable/wbg">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+              <TextView android:id="@+id/w_date" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                  android:textColor="#1D2340" android:textSize="16sp" android:textStyle="bold" android:text="Dziś" />
+              <Chronometer android:id="@+id/w_timer" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                  android:textColor="#2F9E5B" android:textSize="16sp" android:textStyle="bold" android:visibility="gone" />
+            </LinearLayout>
+            <TextView android:id="@+id/w_body" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                android:layout_marginTop="6dp" android:textColor="#1D2340" android:textSize="13.5sp" android:lineSpacingExtra="2dp"
+                android:text="Otwórz Planer, żeby zobaczyć plan dnia." />
+            <TextView android:id="@+id/w_foot" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="#6B7290" android:textSize="12.5sp" android:maxLines="1" android:ellipsize="end" />
+          </LinearLayout>
+          EOF
+
+          cat > $P/res/xml/slowko_widget.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="180dp" android:minHeight="80dp"
+              android:targetCellWidth="3" android:targetCellHeight="1"
+              android:updatePeriodMillis="3600000"
+              android:initialLayout="@layout/widget_wod"
+              android:resizeMode="horizontal|vertical"
+              android:widgetCategory="home_screen" />
+          EOF
+
+          cat > $P/res/layout/widget_wod.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/s_root" android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="vertical" android:gravity="center_vertical" android:padding="14dp" android:background="@drawable/wbg">
+            <TextView android:id="@+id/s_lang" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="#6B7290" android:textSize="12sp" android:textStyle="bold" android:text="SŁÓWKO DNIA" />
+            <TextView android:id="@+id/s_word" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="#1D2340" android:textSize="28sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" android:text="—" />
+            <TextView android:id="@+id/s_read" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="#5B5BD6" android:textSize="14sp" android:maxLines="1" />
+            <TextView android:id="@+id/s_mean" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="#1D2340" android:textSize="13.5sp" android:maxLines="2" android:ellipsize="end"
+                android:text="Dodaj słówka w zakładce Języki" />
+          </LinearLayout>
+          EOF
+
+          cat > $P/java/io/github/notatniksyntez/apk/SlowkoWidget.java <<'EOF'
+          package io.github.notatniksyntez.apk;
+
+          import android.app.PendingIntent;
+          import android.appwidget.AppWidgetManager;
+          import android.appwidget.AppWidgetProvider;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.widget.RemoteViews;
+          import org.json.JSONObject;
+
+          public class SlowkoWidget extends AppWidgetProvider {
+            @Override
+            public void onUpdate(Context c, AppWidgetManager m, int[] ids) { update(c, m, ids); }
+            static void refresh(Context c) {
+              AppWidgetManager m = AppWidgetManager.getInstance(c);
+              int[] ids = m.getAppWidgetIds(new ComponentName(c, SlowkoWidget.class));
+              if (ids != null && ids.length > 0) update(c, m, ids);
+            }
+            static void update(Context c, AppWidgetManager m, int[] ids) {
+              String js = c.getSharedPreferences("planer", 0).getString("wod", "{}");
+              String lang = "SŁÓWKO DNIA", w = "—", r = "", mean = "Dodaj słówka w zakładce Języki";
+              try {
+                JSONObject o = new JSONObject(js);
+                if (o.has("w")) { w = o.optString("w"); r = o.optString("r"); mean = o.optString("m"); lang = "SŁÓWKO DNIA · " + o.optString("lang", ""); }
+              } catch (Exception e) { }
+              Intent i = new Intent(c, MainActivity.class);
+              i.setData(Uri.parse("planer://slowko"));
+              PendingIntent pi = PendingIntent.getActivity(c, 1, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+              for (int id : ids) {
+                RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_wod);
+                v.setTextViewText(R.id.s_lang, lang);
+                v.setTextViewText(R.id.s_word, w);
+                v.setTextViewText(R.id.s_read, r);
+                v.setTextViewText(R.id.s_mean, mean);
+                v.setOnClickPendingIntent(R.id.s_root, pi);
+                m.updateAppWidget(id, v);
+              }
+            }
+          }
+          EOF
+
+          cat > $P/java/io/github/notatniksyntez/apk/DzisWidget.java <<'EOF'
+          package io.github.notatniksyntez.apk;
+
+          import android.app.PendingIntent;
+          import android.appwidget.AppWidgetManager;
+          import android.appwidget.AppWidgetProvider;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.os.SystemClock;
+          import android.view.View;
+          import android.widget.RemoteViews;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          public class DzisWidget extends AppWidgetProvider {
+            @Override
+            public void onUpdate(Context c, AppWidgetManager m, int[] ids) { update(c, m, ids); }
+
+            static void refresh(Context c) {
+              AppWidgetManager m = AppWidgetManager.getInstance(c);
+              int[] ids = m.getAppWidgetIds(new ComponentName(c, DzisWidget.class));
+              if (ids != null && ids.length > 0) update(c, m, ids);
+            }
+
+            static void update(Context c, AppWidgetManager m, int[] ids) {
+              String js = c.getSharedPreferences("planer", 0).getString("widget", "{}");
+              String date = "Dziś", body = "Otwórz Planer, żeby zobaczyć plan dnia.", foot = "";
+              long end = 0; String phase = "";
+              try {
+                JSONObject o = new JSONObject(js);
+                date = "Dziś · " + o.optString("date", "");
+                StringBuilder b = new StringBuilder();
+                JSONArray it = o.optJSONArray("items");
+                if (it != null) for (int i = 0; i < it.length(); i++) b.append("• ").append(it.getString(i)).append("\n");
+                JSONArray t = o.optJSONArray("tasks");
+                if (t != null) for (int i = 0; i < t.length(); i++) b.append("☐ ").append(t.getString(i)).append("\n");
+                if (b.length() == 0) b.append("Wolny dzień – brak zajęć, zmian i terminów");
+                body = b.toString().trim();
+                foot = "Skupienie: " + o.optString("focus", "0 min") + " · drzewka: " + o.optInt("trees", 0);
+                if (o.optInt("words", 0) > 0) foot += " · słówka: " + o.optInt("words", 0);
+                if (!o.optString("wx", "").isEmpty()) foot += " · " + o.optString("wx", "");
+                JSONObject tm = o.optJSONObject("timer");
+                if (tm != null) { end = tm.optLong("end", 0); phase = tm.optString("phase", ""); }
+              } catch (Exception e) { }
+              Intent i = new Intent(c, MainActivity.class);
+              PendingIntent pi = PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+              for (int id : ids) {
+                RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget);
+                v.setTextViewText(R.id.w_date, date);
+                v.setTextViewText(R.id.w_body, body);
+                v.setTextViewText(R.id.w_foot, foot);
+                long left = end - System.currentTimeMillis();
+                if (end > 0 && left > 0) {
+                  v.setViewVisibility(R.id.w_timer, View.VISIBLE);
+                  v.setChronometer(R.id.w_timer, SystemClock.elapsedRealtime() + left, ("work".equals(phase) ? "🌱 " : "☕ ") + "%s", true);
+                  v.setChronometerCountDown(R.id.w_timer, true);
+                } else v.setViewVisibility(R.id.w_timer, View.GONE);
+                v.setOnClickPendingIntent(R.id.w_root, pi);
+                m.updateAppWidget(id, v);
+              }
+            }
+          }
+          EOF
+
+          cat > a/settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'NotatnikSyntez'
+          include ':app'
+          EOF
+
+          cat > a/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF
+
+          cat > a/gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
+          EOF
+
+          cat > a/app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+            namespace 'io.github.notatniksyntez.apk'
+            compileSdk 34
+            defaultConfig {
+              applicationId System.getenv('APP_ID')
+              minSdk 24
+              targetSdk 34
+              versionCode Integer.parseInt(System.getenv('VCODE') ?: '1')
+              versionName '1.0.' + (System.getenv('VCODE') ?: '1')
+              manifestPlaceholders = [appName: System.getenv('APP_NAME') ?: 'Aplikacja']
+              buildConfigField 'String', 'BG', '"' + (System.getenv('APP_BG') ?: '#000000') + '"'
+            }
+            buildFeatures { buildConfig true }
+            signingConfigs {
+              rel {
+                storeFile file('klucz.jks')
+                storePassword System.getenv('KSPASS')
+                keyAlias 'apk'
+                keyPassword System.getenv('KSPASS')
+              }
+            }
+            buildTypes {
+              release {
+                minifyEnabled false
+                signingConfig signingConfigs.rel
+              }
+            }
+            compileOptions {
+              sourceCompatibility JavaVersion.VERSION_17
+              targetCompatibility JavaVersion.VERSION_17
+            }
+            lint { checkReleaseBuilds false; abortOnError false }
+          }
+          dependencies { implementation 'androidx.webkit:webkit:1.11.0'; implementation 'androidx.core:core:1.13.1' }
+          EOF
+
+          cat > $P/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+            <uses-permission android:name="android.permission.VIBRATE" />
+            <uses-permission android:name="android.permission.RECORD_AUDIO" />
+            <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+            <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+            <uses-permission android:name="android.permission.INTERNET" />
+            <uses-permission android:name="android.permission.CAMERA" />
+            <uses-feature android:name="android.hardware.camera" android:required="false" />
+            <queries>
+              <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH" /></intent>
+              <intent><action android:name="android.speech.RecognitionService" /></intent>
+              <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+              <intent><action android:name="android.intent.action.SET_TIMER" /></intent>
+              <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
+              <intent><action android:name="android.intent.action.GET_CONTENT" /><data android:mimeType="image/*" /></intent>
+            </queries>
+            <application
+                android:label="${appName}"
+                android:icon="@mipmap/ic_launcher"
+                android:allowBackup="true"
+                android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity
+                  android:name=".MainActivity"
+                  android:exported="true"
+                  android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+              <receiver android:name=".DzisWidget" android:exported="false" android:label="Planer – dziś">
+                <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+                <meta-data android:name="android.appwidget.provider" android:resource="@xml/dzis_widget" />
+              </receiver>
+              <receiver android:name=".SlowkoWidget" android:exported="false" android:label="Planer – słówko dnia">
+                <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+                <meta-data android:name="android.appwidget.provider" android:resource="@xml/slowko_widget" />
+              </receiver>
+              <provider
+                  android:name="androidx.core.content.FileProvider"
+                  android:authorities="${applicationId}.files"
+                  android:exported="false"
+                  android:grantUriPermissions="true">
+                <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/paths" />
+              </provider>
+            </application>
+          </manifest>
+          EOF
+
+          cat > $P/java/io/github/notatniksyntez/apk/MainActivity.java <<'EOF'
+          package io.github.notatniksyntez.apk;
+
+          import android.app.Activity;
+          import android.Manifest;
+          import android.app.NotificationManager;
+          import android.content.pm.PackageManager;
+          import android.provider.Settings;
+          import android.speech.RecognizerIntent;
+          import android.speech.tts.TextToSpeech;
+          import android.util.Base64;
+          import android.view.WindowManager;
+          import android.webkit.PermissionRequest;
+          import java.util.Locale;
+          import org.json.JSONArray;
+          import android.content.ClipData;
+          import android.content.Intent;
+          import android.provider.AlarmClock;
+          import android.provider.CalendarContract;
+          import android.provider.MediaStore;
+          import android.print.PrintAttributes;
+          import android.print.PrintManager;
+          import android.webkit.JavascriptInterface;
+          import android.widget.Toast;
+          import java.io.OutputStream;
+          import java.nio.charset.StandardCharsets;
+          import java.io.File;
+          import java.util.ArrayList;
+          import androidx.core.content.FileProvider;
+          import android.graphics.Color;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.webkit.ServiceWorkerClient;
+          import android.webkit.ServiceWorkerController;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import androidx.webkit.WebViewAssetLoader;
+
+          public class MainActivity extends Activity {
+            private static final String HOST = "appassets.androidplatform.net";
+            private static final String START = "https://" + HOST + "/assets/www/index.html";
+            private static final int PICK = 42;
+            private static final int SAVE = 43;
+            private String saveText;
+            private byte[] saveBytes;
+            private static final int MIC = 44;
+            private static final int LISTEN = 45;
+            private PermissionRequest permReq;
+            private String[] permRes;
+            private TextToSpeech tts;
+            private boolean ttsReady = false;
+            private String ttsText, ttsLang;
+            private int prevFilter = -1;
+            private WebView web;
+            private ValueCallback<Uri[]> pending;
+            private Uri camUri;
+
+            @Override
+            protected void onCreate(Bundle saved) {
+              super.onCreate(saved);
+              int bg = Color.parseColor(BuildConfig.BG);
+              getWindow().setStatusBarColor(bg);
+              getWindow().setNavigationBarColor(bg);
+              boolean light = (Color.red(bg) * 299 + Color.green(bg) * 587 + Color.blue(bg) * 114) / 1000 > 150;
+              if (light) {
+                int f = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= 26) f |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                getWindow().getDecorView().setSystemUiVisibility(f);
+              }
+
+              final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
+                  .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                  .build();
+
+              web = new WebView(this);
+              web.setBackgroundColor(bg);
+              WebSettings s = web.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              s.setDatabaseEnabled(true);
+              s.setAllowFileAccess(false);
+              s.setAllowContentAccess(true);
+              s.setMediaPlaybackRequiresUserGesture(false);
+
+              web.setWebViewClient(new WebViewClient() {
+                @Override
+                public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                  return fixMime(loader.shouldInterceptRequest(r.getUrl()), r.getUrl().getPath());
+                }
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                  Uri u = r.getUrl();
+                  if (HOST.equals(u.getHost())) return false;
+                  try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) { }
+                  return true;
+                }
+              });
+
+              ServiceWorkerController.getInstance().setServiceWorkerClient(new ServiceWorkerClient() {
+                @Override
+                public WebResourceResponse shouldInterceptRequest(WebResourceRequest r) {
+                  WebResourceResponse x = loader.shouldInterceptRequest(r.getUrl());
+                  if (x != null) {
+                    String path = r.getUrl().getPath();
+                    if (path != null) {
+                      if (path.endsWith(".mjs") || path.endsWith(".js")) x.setMimeType("text/javascript");
+                      else if (path.endsWith(".wasm")) x.setMimeType("application/wasm");
+                      else if (path.endsWith(".json")) x.setMimeType("application/json");
+                      else if (path.endsWith(".ogg")) x.setMimeType("audio/ogg");
+                      else if (path.endsWith(".zip") || path.endsWith(".whl")) x.setMimeType("application/zip");
+                    }
+                  }
+                  return x;
+                }
+              });
+
+              web.setWebChromeClient(new WebChromeClient() {
+                @Override
+                public void onPermissionRequest(final PermissionRequest r) {
+                  runOnUiThread(() -> {
+                    java.util.ArrayList<String> res = new java.util.ArrayList<>();
+                    java.util.ArrayList<String> need = new java.util.ArrayList<>();
+                    for (String x : r.getResources()) {
+                      if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(x)) { res.add(x); if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.RECORD_AUDIO); }
+                      if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(x)) { res.add(x); if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.CAMERA); }
+                    }
+                    if (res.isEmpty()) { r.deny(); return; }
+                    if (need.isEmpty()) { r.grant(res.toArray(new String[0])); return; }
+                    permReq = r; permRes = res.toArray(new String[0]);
+                    requestPermissions(need.toArray(new String[0]), MIC);
+                  });
+                }
+                @Override
+                public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                  if (pending != null) pending.onReceiveValue(null);
+                  pending = cb;
+                  camUri = null;
+                  boolean multi = p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
+                  boolean images = true;
+                  for (String t : p.getAcceptTypes()) if (t != null && !t.isEmpty() && !t.startsWith("image")) images = false;
+                  try {
+                    Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+                    pick.addCategory(Intent.CATEGORY_OPENABLE);
+                    pick.setType(images ? "image/*" : "*/*");
+                    if (multi) pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    Intent chooser = Intent.createChooser(pick, "Dodaj zdjęcie");
+                    if (images) {
+                      try {
+                        File dir = new File(getCacheDir(), "cam");
+                        dir.mkdirs();
+                        File f = new File(dir, "foto_" + System.currentTimeMillis() + ".jpg");
+                        camUri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", f);
+                        Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                        cam.putExtra(MediaStore.EXTRA_OUTPUT, camUri);
+                        cam.setClipData(ClipData.newRawUri("foto", camUri));
+                        cam.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{cam});
+                      } catch (Exception e) { camUri = null; }
+                    }
+                    startActivityForResult(chooser, PICK);
+                  } catch (Exception e) {
+                    pending = null;
+                    return false;
+                  }
+                  return true;
+                }
+              });
+
+              web.addJavascriptInterface(new Bridge(), "AndroidBridge");
+              setContentView(web);
+              if (saved != null) web.restoreState(saved);
+              else web.loadUrl(START);
+            }
+
+            public class Bridge {
+              @JavascriptInterface
+              public void saveFile(final String name, final String mime, final String text) {
+                runOnUiThread(() -> {
+                  saveText = text;
+                  saveBytes = null;
+                  Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  i.setType(mime == null || mime.isEmpty() ? "application/octet-stream" : mime);
+                  i.putExtra(Intent.EXTRA_TITLE, name);
+                  try { startActivityForResult(i, SAVE); } catch (Exception e) { toast("Nie można zapisać pliku"); }
+                });
+              }
+              @JavascriptInterface
+              public void saveFileB64(final String name, final String mime, final String b64) {
+                runOnUiThread(() -> {
+                  try { saveBytes = Base64.decode(b64, Base64.DEFAULT); } catch (Exception e) { toast("Błąd pliku"); return; }
+                  saveText = null;
+                  Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  i.setType(mime == null || mime.isEmpty() ? "application/octet-stream" : mime);
+                  i.putExtra(Intent.EXTRA_TITLE, name);
+                  try { startActivityForResult(i, SAVE); } catch (Exception e) { toast("Nie można zapisać pliku"); }
+                });
+              }
+              @JavascriptInterface
+              public void dnd(final boolean on) {
+                runOnUiThread(() -> {
+                  if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  if (Build.VERSION.SDK_INT < 23) return;
+                  NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                  if (nm == null) return;
+                  if (!nm.isNotificationPolicyAccessGranted()) {
+                    if (on && !getSharedPreferences("planer", 0).getBoolean("dndAsked", false)) {
+                      getSharedPreferences("planer", 0).edit().putBoolean("dndAsked", true).apply();
+                      toast("Zezwól Planerowi na dostęp do „Nie przeszkadzać”, a potem wróć do aplikacji");
+                      try { startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)); } catch (Exception e) { }
+                    }
+                    return;
+                  }
+                  try {
+                    if (on) {
+                      if (prevFilter < 0) prevFilter = nm.getCurrentInterruptionFilter();
+                      nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY);
+                    } else if (prevFilter >= 0) {
+                      nm.setInterruptionFilter(prevFilter);
+                      prevFilter = -1;
+                    }
+                  } catch (Exception e) { }
+                });
+              }
+              @JavascriptInterface
+              public void widget(final String json) {
+                getSharedPreferences("planer", 0).edit().putString("widget", json).apply();
+                runOnUiThread(() -> { try { DzisWidget.refresh(MainActivity.this); } catch (Exception e) { } });
+              }
+              @JavascriptInterface
+              public void wod(final String json) {
+                getSharedPreferences("planer", 0).edit().putString("wod", json).apply();
+                runOnUiThread(() -> { try { SlowkoWidget.refresh(MainActivity.this); } catch (Exception e) { } });
+              }
+              @JavascriptInterface
+              public void speak(final String text, final String lang) {
+                runOnUiThread(() -> {
+                  ttsText = text; ttsLang = lang;
+                  if (tts == null) {
+                    tts = new TextToSpeech(MainActivity.this, st -> { ttsReady = st == TextToSpeech.SUCCESS; if (ttsReady) sayNow(); else toast("Brak syntezy mowy – zainstaluj Google TTS"); });
+                  } else if (ttsReady) sayNow();
+                });
+              }
+              @JavascriptInterface
+              public void listen(final String lang) {
+                runOnUiThread(() -> {
+                  Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
+                  i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
+                  i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Powiedz słowo");
+                  try { startActivityForResult(i, LISTEN); } catch (Exception e) { js("window.__nkHeardErr&&window.__nkHeardErr('brak')"); }
+                });
+              }
+              @JavascriptInterface
+              public void print(final String title) {
+                runOnUiThread(() -> {
+                  try {
+                    PrintManager pm = (PrintManager) getSystemService(PRINT_SERVICE);
+                    String t = (title == null || title.isEmpty()) ? "Dokument" : title;
+                    pm.print(t, web.createPrintDocumentAdapter(t), new PrintAttributes.Builder().build());
+                  } catch (Exception e) { toast("Drukowanie niedostępne"); }
+                });
+              }
+              @JavascriptInterface
+              public void calendar(final String title, final String desc, final double begin, final double end, final boolean allDay) {
+                runOnUiThread(() -> {
+                  try {
+                    Intent i = new Intent(Intent.ACTION_INSERT);
+                    i.setData(CalendarContract.Events.CONTENT_URI);
+                    i.putExtra(CalendarContract.Events.TITLE, title);
+                    i.putExtra(CalendarContract.Events.DESCRIPTION, desc);
+                    i.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, (long) begin);
+                    i.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, (long) end);
+                    i.putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, allDay);
+                    startActivity(i);
+                  } catch (Exception e) { toast("Brak aplikacji kalendarza"); }
+                });
+              }
+              @JavascriptInterface
+              public void timer(final int seconds, final String label) {
+                runOnUiThread(() -> {
+                  try {
+                    Intent i = new Intent(AlarmClock.ACTION_SET_TIMER);
+                    i.putExtra(AlarmClock.EXTRA_LENGTH, Math.max(1, seconds));
+                    i.putExtra(AlarmClock.EXTRA_MESSAGE, label);
+                    i.putExtra(AlarmClock.EXTRA_SKIP_UI, true);
+                    startActivity(i);
+                  } catch (Exception e) { toast("Brak aplikacji zegara – minutnik działa tylko w aplikacji"); }
+                });
+              }
+            }
+
+            static WebResourceResponse fixMime(WebResourceResponse x, String path) {
+              if (x == null || path == null) return x;
+              if (path.endsWith(".mjs") || path.endsWith(".js")) x.setMimeType("text/javascript");
+              else if (path.endsWith(".wasm")) x.setMimeType("application/wasm");
+              else if (path.endsWith(".json")) x.setMimeType("application/json");
+              else if (path.endsWith(".ogg")) x.setMimeType("audio/ogg");
+              return x;
+            }
+            private void toast(String m) { Toast.makeText(this, m, Toast.LENGTH_LONG).show(); }
+            private void js(String code) { if (web != null) web.evaluateJavascript(code, null); }
+            private void sayNow() {
+              if (tts == null || ttsText == null) return;
+              try {
+                Locale loc = Locale.forLanguageTag(ttsLang == null ? "pl-PL" : ttsLang);
+                int r = tts.setLanguage(loc);
+                if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) toast("Brak głosu dla języka " + loc.getDisplayLanguage() + " – doinstaluj w ustawieniach syntezy mowy");
+                tts.setSpeechRate(0.9f);
+                tts.speak(ttsText, TextToSpeech.QUEUE_FLUSH, null, "nk");
+              } catch (Exception e) { }
+            }
+
+            @Override
+            public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+              if (req == MIC && permReq != null) {
+                boolean ok = res.length > 0;
+                for (int g : res) if (g != PackageManager.PERMISSION_GRANTED) ok = false;
+                if (ok) permReq.grant(permRes);
+                else { permReq.deny(); toast("Bez zgody na mikrofon/aparat ta funkcja nie zadziała"); }
+                permReq = null;
+                return;
+              }
+              super.onRequestPermissionsResult(req, perms, res);
+            }
+
+            @Override
+            protected void onDestroy() {
+              if (tts != null) { try { tts.shutdown(); } catch (Exception e) { } }
+              super.onDestroy();
+            }
+
+            @Override
+            protected void onActivityResult(int req, int res, Intent data) {
+              if (req == SAVE) {
+                if (res == RESULT_OK && data != null && data.getData() != null && (saveText != null || saveBytes != null)) {
+                  try (OutputStream os = getContentResolver().openOutputStream(data.getData())) {
+                    os.write(saveBytes != null ? saveBytes : saveText.getBytes(StandardCharsets.UTF_8));
+                    toast("Zapisano plik");
+                  } catch (Exception e) { toast("Błąd zapisu pliku"); }
+                }
+                saveText = null;
+                saveBytes = null;
+                return;
+              }
+              if (req == LISTEN) {
+                ArrayList<String> r = (res == RESULT_OK && data != null) ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
+                if (r != null && !r.isEmpty()) js("window.__nkHeard&&window.__nkHeard(" + new JSONArray(r).toString() + ")");
+                else js("window.__nkHeardErr&&window.__nkHeardErr('anulowano')");
+                return;
+              }
+              if (req == PICK && pending != null) {
+                Uri[] out = null;
+                if (res == RESULT_OK) {
+                  ArrayList<Uri> list = new ArrayList<>();
+                  if (data != null && data.getClipData() != null) {
+                    ClipData c = data.getClipData();
+                    for (int i = 0; i < c.getItemCount(); i++) {
+                      Uri u = c.getItemAt(i).getUri();
+                      if (u != null && !u.equals(camUri)) list.add(u);
+                    }
+                  }
+                  if (list.isEmpty() && data != null && data.getData() != null) list.add(data.getData());
+                  if (list.isEmpty() && camUri != null) {
+                    File f = new File(new File(getCacheDir(), "cam"), camUri.getLastPathSegment());
+                    if (f.exists() && f.length() > 0) list.add(camUri);
+                  }
+                  if (!list.isEmpty()) out = list.toArray(new Uri[0]);
+                }
+                pending.onReceiveValue(out);
+                pending = null;
+                return;
+              }
+              super.onActivityResult(req, res, data);
+            }
+
+            @Override
+            protected void onSaveInstanceState(Bundle out) {
+              super.onSaveInstanceState(out);
+              web.saveState(out);
+            }
+
+            @Override
+            public void onBackPressed() {
+              if (web.canGoBack()) web.goBack();
+              else super.onBackPressed();
+            }
+          }
+          EOF
+
+      - name: Klucz podpisu
+        env:
+          KS: ${{ secrets.APK_KEYSTORE }}
+          KP: ${{ secrets.APK_KEYSTORE_PASS }}
+        run: |
+          mkdir -p out
+          if [ -n "$KS" ] && [ -n "$KP" ]; then
+            echo "$KS" | base64 -d > a/app/klucz.jks
+            echo "KSPASS=$KP" >> $GITHUB_ENV
+          else
+            PASS=$(openssl rand -hex 16)
+            echo "::add-mask::$PASS"
+            keytool -genkeypair -keystore a/app/klucz.jks -alias apk -keyalg RSA -keysize 2048 \
+              -validity 10000 -storepass "$PASS" -keypass "$PASS" -dname "CN=$APP_NAME"
+            echo "KSPASS=$PASS" >> $GITHUB_ENV
+            mkdir -p klucz
+            base64 -w0 a/app/klucz.jks > klucz/APK_KEYSTORE.txt
+            echo -n "$PASS" > klucz/APK_KEYSTORE_PASS.txt
+          fi
+
+      - name: Budowanie
+        env:
+          VCODE: ${{ github.run_number }}
+        run: |
+          cd a
+          gradle assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk "../out/$APP_NAME.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-apk
+          path: out/*.apk
+
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('klucz/APK_KEYSTORE.txt') != ''
+        with:
+          name: klucz-zachowaj
+          path: klucz/
+          retention-days: 1
